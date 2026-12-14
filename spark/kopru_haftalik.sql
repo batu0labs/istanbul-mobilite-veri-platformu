@@ -9,16 +9,40 @@
 --   gecen_hafta                   aynı köprüde, 7 gün önce, aynı saatteki ort_arac
 --   fark                          ort_arac - gecen_hafta, bir ondalıkla
 -- 7 gün önceki satırı olmayan satırlar tabloya girmez.
-
+CREATE OR REPLACE TABLE lake.gold.kopru_haftalik
+USING iceberg
+AS
+SELECT
+    b.kopru,
+    b.tarih,
+    b.saat,
+    b.ort_arac,
+    g.ort_arac AS gecen_hafta,
+    ROUND(b.ort_arac - g.ort_arac, 1) AS fark
+FROM lake.gold.kopru_saatlik b
+JOIN lake.gold.kopru_saatlik g
+    ON b.kopru = g.kopru
+    AND b.saat = g.saat
+    AND g.tarih = DATE_SUB(b.tarih, 7);
 
 -- Adım 2. Bakım ekibinin sorusu: gece 03.00'te trafiği haftadan haftaya en çok oynayan köprü
 -- Her köprü için saat 3 satırlarında fark'ın mutlak değerinin ortalaması (abs), büyükten küçüğe.
 
+SELECT
+    kopru,
+    ROUND(AVG(ABS(fark)), 1) AS ort_oynama
+FROM lake.gold.kopru_haftalik
+WHERE saat = 3
+GROUP BY kopru
+ORDER BY ort_oynama DESC;
 
 -- Performans notu. Her sorunun altındaki Cevap satırını doldurun; satırlar -- ile başlar.
 -- 1. Spark Adım 1'deki join için hangi stratejiyi seçti? Planın hangi satırında gördünüz, neden bu stratejiyi seçti?
--- Cevap:
+-- Cevap: Spark, BroadcastHashJoin stratejisini seçmiştir.
+-- EXPLAIN çıktısındaki BuildRight ifadesi, JOIN işleminin sağ tarafındaki verinin broadcast edildiğini göstermektedir.
+-- BroadcastExchange satırı da bu işlemi doğrulamaktadır. Kaynak tablonun toplam boyutu 207.5 KB olduğu için Spark bu yöntemi kullanmıştır.
 -- 2. lake.gold.kopru_haftalik kaç dosyadan oluşuyor? Bu tabloya partition ekler miydiniz? Neden?
--- Cevap:
+-- Cevap: 1 dosyadan oluşuyor. Ortalama dosya boyutu 261.4 KB'dir. Bu yüzden tabloya partition eklemem.
+-- Çünkü veri hacmi küçük ve tek dosyadan oluşuyor. Partition eklemek performans avantajı sağlamaz hatta dezavantaj bile olabilir.
 -- 3. Adım 2'nin sonucuna göre bakım ekibi geçen haftanın gece trafiğine hangi köprüde en az güvenebilir?
--- Cevap:
+-- Cevap: Yavuz Sultan Selim Köprüsü'ne en az güvenilebilir. Çünkü ortalama haftalık trafik değişimi 13.1 ile en yüksek olan bu köprüdür. 
